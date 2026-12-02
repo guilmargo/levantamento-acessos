@@ -44,6 +44,7 @@ button,select,input{font:inherit;color:inherit}
 .btn.primary:hover{filter:brightness(1.07)}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
 .btn.ghost:hover{color:var(--danger)}
+.btn.clr{display:flex;margin-top:6px;padding:3px 0;font-size:12px;text-decoration:underline}
 .btn[disabled]{opacity:.55;cursor:not-allowed}
 select,input[type=text],input[type=search]{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0}
 .meta{color:var(--muted);font-size:13px}
@@ -277,7 +278,7 @@ function docToCats(r){
 }
 function savedCats(id){
   if (S.isRH && S.resp[id]) return docToCats(S.resp[id]);
-  if (S.mine[id]) return clone(S.mine[id].cats);
+  if (S.mine[id] && (!S.loaded || S.status[id])) return clone(S.mine[id].cats); // resposta limpa pelo RH: não reaproveita a cópia local
   return null;
 }
 
@@ -515,7 +516,8 @@ function renderPainel(){
   let rows = all.filter(x => (S.pArea<0 || x.c.ai===S.pArea) && (!S.pCat || x.k.k===S.pCat));
   if (q) rows = rows.filter(x => [x.c.area,x.c.cargo,x.k.n,x.it?.recurso,x.it?.obs,x.it?.responsavel,x.r.respondenteNome].join(" ").toLowerCase().includes(q));
   const pend = CARGOS.filter(c => !S.resp[c.id] && (S.pArea<0 || c.ai===S.pArea));
-  const by = r => `${esc(r.respondenteNome||"—")}<span class="sm">${esc(r.respondenteEmail||"")}</span><span class="sm">${fmtDate(r.atualizadoEm)}</span>`;
+  const seen = new Set();
+  const by = (r, c) => `${esc(r.respondenteNome||"—")}<span class="sm">${esc(r.respondenteEmail||"")}</span><span class="sm">${fmtDate(r.atualizadoEm)}</span>${seen.has(c.id) ? "" : (seen.add(c.id), `<button type="button" class="btn ghost clr" data-clear="${c.id}">Limpar resposta</button>`)}`;
   $("view").innerHTML = `
   <div class="kpis">
     <div class="kpi"><span class="label">Cargos respondidos</span><b>${nResp}<small> / ${CARGOS.length}</small></b><div class="bar" style="margin-top:8px"><i style="width:${Math.round(nResp/CARGOS.length*100)}%"></i></div></div>
@@ -542,8 +544,8 @@ function renderPainel(){
         <thead><tr><th>Cargo</th><th>Categoria</th><th>Recurso / sistema / acesso</th><th>1º dia</th><th>Observações</th><th>Responsável</th><th>Respondido por</th></tr></thead>
         <tbody>${rows.map(({c,r,k,it})=> it ? `<tr>
           <td class="cg">${esc(c.cargo)}<span class="sm">${esc(c.area)}</span></td><td>${esc(k.n)}</td><td><b>${esc(it.recurso)}</b></td>
-          <td><span class="yn ${it.dia1==="Sim"?"s":"n"}">${esc(it.dia1)}</span></td><td>${esc(it.obs)}</td><td>${esc(it.responsavel)}</td><td>${by(r)}</td></tr>`
-          : `<tr class="np"><td class="cg">${esc(c.cargo)}<span class="sm">${esc(c.area)}</span></td><td>${esc(k.n)}</td><td colspan="4">Não precisa</td><td>${by(r)}</td></tr>`).join("")}</tbody>
+          <td><span class="yn ${it.dia1==="Sim"?"s":"n"}">${esc(it.dia1)}</span></td><td>${esc(it.obs)}</td><td>${esc(it.responsavel)}</td><td>${by(r,c)}</td></tr>`
+          : `<tr class="np"><td class="cg">${esc(c.cargo)}<span class="sm">${esc(c.area)}</span></td><td>${esc(k.n)}</td><td colspan="4">Não precisa</td><td>${by(r,c)}</td></tr>`).join("")}</tbody>
       </table></div>` : `<div class="empty">${S.loaded ? (nResp ? "Nenhuma resposta com esses filtros." : "<b>Nenhuma resposta ainda.</b><br>Envie o link do site para os gestores; as respostas aparecem aqui assim que eles enviarem.") : "Carregando respostas…"}</div>`}
     </div>
   </div>`;
@@ -551,6 +553,23 @@ function renderPainel(){
   $("p-q").oninput = e => { S.pq=e.target.value; const pos=e.target.selectionStart; renderPainel(); const el=$("p-q"); el.focus(); el.setSelectionRange(pos,pos); };
   $("p-cat").onchange = e => { S.pCat=e.target.value; renderPainel(); };
   $("btn-xlsx").onclick = exportXlsx;
+  $("view").querySelectorAll("[data-clear]").forEach(b => b.onclick = () => limparResposta(b.dataset.clear, b));
+}
+async function limparResposta(id, btn){
+  const c = CARGOS.find(x => x.id === id); if (!c) return;
+  if (!confirm(`Apagar a resposta de "${c.cargo}" (${c.area})?
+
+O cargo volta para "Pendente" e o gestor poderá responder de novo. Não dá para desfazer.`)) return;
+  btn.disabled = true; btn.textContent = "Apagando…";
+  try {
+    const b = writeBatch(db);
+    b.delete(doc(db, "respostas", id));
+    b.delete(doc(db, "status", id));
+    await b.commit();
+  } catch (err) {
+    console.error(err); alert("Não foi possível apagar a resposta. Verifique se você está logado como RH e tente de novo.");
+    btn.disabled = false; btn.textContent = "Limpar resposta";
+  }
 }
 function exportXlsx(){
   const head = ["Área / setor","Cargo","Categoria","Recurso / sistema / acesso necessário","Necessário desde o 1º dia?","Observações / especificações","Responsável (opcional)","Respondido por","E-mail","Data da resposta"];
